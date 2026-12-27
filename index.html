@@ -1,0 +1,169 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>调音工程预览台</title>
+<meta name="claude:search" content="歌声合成工程的预览与格式转换工具。导入 UST、USTX、VSQX、VPR、SVP、MIDI，在钢琴卷帘查看，载入 UTAU 音源试听并导出。">
+<style>
+:root{--bg:#eef0f7;--fg:#1c2040;--panel:#fff;--line:#cfd3e6;--black:#e3e6f2;--note:#3b4cc0;--hot:#d6336c;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#171a2e;--fg:#e8eaf8;--panel:#22263f;--line:#383d62;--black:#1d2036;--note:#8292ff;--hot:#ff6b9d;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#171a2e;--fg:#e8eaf8;--panel:#22263f;--line:#383d62;--black:#1d2036;--note:#8292ff;--hot:#ff6b9d;color-scheme:dark}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{margin:0;padding:12px;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
+h1{font-size:20px;margin:0 0 10px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center}
+button,select,input,label.b{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 10px}
+input[type=file]{display:block;width:1px;height:1px;opacity:0;position:absolute}
+label.b:focus-within{outline:2px solid var(--hot)}
+#roll{aspect-ratio:16/9;max-width:960px;overflow:auto;border:1px solid var(--line);background:var(--panel)}
+#cv{position:sticky;left:0;top:0;display:block}
+#msg{min-height:1.4em}
+.back,.back[hidden]{display:block;position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+</style></head><body>
+<video id="bgv" class="back" muted loop playsinline hidden></video><img id="bgi" class="back" alt="" hidden>
+<h1>调音工程预览台</h1>
+<div class="bar">
+<label class="b">导入工程<input type="file" id="proj" accept=".ust,.ustx,.vsqx,.vpr,.svp,.mid,.midi"></label>
+<label class="b">导入音频 (WAV/MP3)<input type="file" id="au" accept=".wav,.mp3,audio/*"></label>
+<label class="b">载入立绘 (图片/音源zip)<input type="file" id="pf" accept="image/*,.zip,application/zip"></label>
+<select id="trk" aria-label="轨道"></select></div>
+<div class="bar"><label class="b">载入背景 (MP4/图片)<input type="file" id="bgf" accept="video/mp4,video/*,image/*"></label><button id="bgx">移除背景</button>浓度 <input id="bgo" type="range" min="10" max="100" value="50" aria-label="背景浓度"></div>
+<div class="bar"><button id="play">播放</button><button id="stop">停止</button>
+BPM <input id="bpm" type="number" value="120" style="width:5em">
+缩放 <input id="zoom" type="range" min="3" max="40" value="12"></div>
+<div class="bar">编码 <select id="enc"><option value="auto">自动<option value="shift_jis">Shift-JIS<option value="gbk">GBK<option value="utf-8">UTF-8</select> 音频延后(秒) <input id="off" type="number" step="0.05" value="0" style="width:5em"> <span id="an"></span></div>
+<div id="msg" role="status">导入工程和 WAV/MP3 音频后点播放。</div>
+<div id="roll"><canvas id="cv"></canvas><div id="space"></div></div>
+<div class="bar">选中音符 歌词 <input id="ly" style="width:6em"> 音高 <input id="nn" type="number" style="width:5em"></div>
+<div class="bar">导出为 <select id="fmt"><option>ust<option>ustx<option>vsqx<option>vpr<option>svp<option>mid</select><button id="exp">导出 (zip)</button><button id="vid">导出视频</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),say=t=>$('msg').textContent=t,B=1470000;
+let por=new Image(),porA=.67,tracks=[[]],cur=0,sel=null,name='project',bank=null,ac=null,live=[],t0=null,dl=null;
+dl={save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}};
+window.claude?.use?.('downloads').then(d=>{if(d)dl=d});
+const notes=()=>tracks[cur],spt=()=>60/(+$('bpm').value||120)/480;
+const dec=(e,b,fatal)=>new TextDecoder(e,{fatal}).decode(b);
+function text(buf,hint){const f=$('enc').value;if(f!=='auto')return dec(f,buf);if(hint)try{return dec(hint,buf)}catch{}
+ try{return dec('utf-8',buf,true)}catch{}try{const s=dec('shift_jis',buf,true);if((s.match(/[\uff61-\uff9f]/g)||[]).length<=s.length*.05)return s}catch{}return dec('gbk',buf)}
+const N=(s,d,p,l)=>({s:Math.round(s),d:Math.round(d),p:+p,l:l||'a'});
+
+async function parse(f){
+ const ext=f.name.split('.').pop().toLowerCase(),buf=await f.arrayBuffer();let bpm=120,T=[];
+ if(ext==='ust'){let pos=0,n=[];
+  for(const sec of text(buf).split(/\[#/)){const o={};sec.split(/\r?\n/).forEach(l=>{const i=l.indexOf('=');if(i>0)o[l.slice(0,i)]=l.slice(i+1)});
+   if(sec.startsWith('SETTING'))bpm=parseFloat(o.Tempo)||120;
+   else if(/^\d/.test(sec)){const d=+o.Length||0;if(!/^(R|r|)$/.test(o.Lyric||'')){const q=N(pos,d,o.NoteNum,o.Lyric);
+     if(o.PBS&&o.PBW){let[x,y]=o.PBS.split(/[;,]/).map(Number);const W=o.PBW.split(','),Y=(o.PBY||'').split(',');q.pts=[[x,(y||0)*10]];W.forEach((w,i)=>q.pts.push([x+=+w||0,i<W.length-1?(+Y[i]||0)*10:0]))}
+     if(o.VBR)q.vib=o.VBR.split(',').map(Number);n.push(q)}pos+=d}}
+  T=[n]}
+ else if(ext==='ustx'){const y=jsyaml.load(text(buf)),k=480/(y.resolution||480);bpm=y.tempos?.[0]?.bpm||y.bpm||120;
+  T=(y.voice_parts||[]).map(p=>(p.notes||[]).map(n=>{const q=N((p.position+n.position)*k,n.duration*k,n.tone,n.lyric),v=n.vibrato;if(n.pitch?.data)q.pts=n.pitch.data.map(d=>[d.x,d.y*10]);if(v)q.vib=[v.length,v.period,v.depth,v.in,v.out];return q}))}
+ else if(ext==='svp'){const j=JSON.parse(text(buf).replace(/\0+$/,''));bpm=j.time?.tempo?.[0]?.bpm||120;
+  T=j.tracks.map(t=>[{g:t.mainGroup,r:t.mainRef},...(t.groups||[]).map(r=>({g:(j.library||[]).find(g=>g.uuid===r.groupID),r}))].flatMap(({g,r})=>(g?.notes||[]).map(n=>N((n.onset+(r?.blickOffset||0))/B,n.duration/B,n.pitch+(r?.pitchOffset||0),n.lyrics))))}
+ else if(ext==='vpr'){const z=await JSZip.loadAsync(buf),j=JSON.parse(await z.file(/sequence\.json$/i)[0].async('string'));
+  bpm=(j.masterTrack?.tempo?.events?.[0]?.value||12000)/100;
+  T=j.tracks.map(t=>(t.parts||[]).flatMap(p=>(p.notes||[]).map(n=>N(p.pos+n.pos,n.duration,n.number,n.lyric))))}
+ else if(ext==='vsqx'){const x=new DOMParser().parseFromString(text(buf),'text/xml');
+  const all=(e,t)=>[...e.getElementsByTagName('*')].filter(c=>t.includes(c.localName)),v=(e,t)=>all(e,t)[0]?.textContent;
+  const tp=all(x,['tempo'])[0];if(tp)bpm=v(tp,['v','bpm'])/100;
+  T=all(x,['vsTrack']).map(t=>all(t,['vsPart','musicalPart']).flatMap(p=>all(p,['note']).map(n=>N(+v(p,['t','posTick'])+ +v(n,['t','posTick']),v(n,['dur','durTick']),v(n,['n','noteNum']),v(n,['y','lyric'])))))}
+ else{const a=new Uint8Array(buf),dv=new DataView(buf),div=dv.getUint16(12),k=480/div;let i=14,got=false;
+  while(i+8<=a.length){const id=dv.getUint32(i),end=i+8+dv.getUint32(i+4);i+=8;if(id!==0x4d54726b){i=end;continue}
+   let t=0,st=0,lyr='',on={},n=[];const vl=()=>{let v=0,b;do{b=a[i++];v=v*128+(b&127)}while(b&128);return v};
+   while(i<end){t+=vl();let s=a[i];if(s&128)i++;else s=st;
+    if(s===255){const m=a[i++],L=vl();if(m===81&&!got){bpm=6e7/(a[i]*65536+a[i+1]*256+a[i+2]);got=true}if(m===5)lyr=text(a.slice(i,i+L));i+=L}
+    else if(s===240||s===247){const L=vl();i+=L}
+    else{st=s;const h=s>>4,p=a[i++],q=h===12||h===13?0:a[i++];
+     if(h===9&&q){on[p]=[t,lyr];lyr=''}else if((h===8||h===9)&&on[p]){n.push(N(on[p][0]*k,(t-on[p][0])*k,p,on[p][1]));delete on[p]}}}
+   if(n.length)T.push(n);i=end}}
+ T=T.filter(n=>n.length).map(n=>n.sort((a,b)=>a.s-b.s));
+ if(!T.length)throw Error('没有找到音符');
+ tracks=T;cur=0;sel=null;name=f.name.replace(/\.\w+$/,'');$('bpm').value=+bpm.toFixed(2);
+ $('trk').replaceChildren(...T.map((n,i)=>new Option(`轨道 ${i+1}（${n.length} 音符）`,i)));
+ layout(true);say('已导入 '+f.name)}
+
+const PPT=()=>$('zoom').value/100,H=16,F=()=>640/$('roll').clientWidth;
+function cents(n,prev,ms){const near=prev&&prev.s+prev.d>=n.s,d0=near?(prev.p-n.p)*100:0,P=n.pts?n.pts.map((q,i)=>!i&&near?[q[0],d0]:q):near?[[-40,d0],[40,0]]:[[0,0]];
+ let c=P.at(-1)[1];if(ms<=P[0][0])c=P[0][1];else for(let i=1;i<P.length;i++)if(ms<=P[i][0]){const[a,u]=P[i-1],[b,v]=P[i];c=u+(v-u)*(1-Math.cos(Math.PI*(ms-a)/(b-a||1)))/2;break}
+ const[len,per,dep,fi,fo]=n.vib||[];if(len>0&&per>0){const D=n.d*spt()*1000,L=D*len/100,t=ms-(D-L);if(t>0&&ms<D)c+=dep*Math.max(0,Math.min(1,t/(L*fi/100||1),(D-ms)/(L*fo/100||1)))*Math.sin(2*Math.PI*t/per)}
+ return c}
+function layout(jump){const r=$('roll'),f=F(),end=Math.max(1920,audio?audio.duration/spt():0,...notes().map(n=>n.s+n.d)),h=r.clientWidth*9/16;
+ $('space').style.cssText=`width:${(40+end*PPT()+600)/f}px;height:${128*H/f-h}px`;
+ if(jump&&notes()[0])r.scrollTo(0,((127-notes()[0].p)*H-160)/f);draw()}
+function draw(){const r=$('roll'),c=$('cv'),g=c.getContext('2d'),w=640,h=360,f=F(),css=v=>getComputedStyle(document.documentElement).getPropertyValue(v);
+ if(c.width!==1280){c.width=1280;c.height=720}c.style.width=r.clientWidth+'px';c.style.height=r.clientWidth*9/16+'px';g.setTransform(2,0,0,2,0,0);g.font='11px sans-serif';g.fillStyle=css('--panel');g.fillRect(0,0,w,h);
+ const m=!$('bgv').hidden?$('bgv'):!$('bgi').hidden?$('bgi'):null,mw=m&&(m.videoWidth||m.naturalWidth),mh=m&&(m.videoHeight||m.naturalHeight);
+ if(mw){const k=Math.max(w/mw,h/mh);g.globalAlpha=$('bgo').value/100;g.drawImage(m,(w-mw*k)/2,(h-mh*k)/2,mw*k,mh*k);g.globalAlpha=1}
+ const sx=r.scrollLeft*f,sy=r.scrollTop*f,x=t=>40+t*PPT()-sx,Y=p=>(127-p)*H-sy;
+ for(let p=0;p<128;p++){const y=Y(p);if([1,3,6,8,10].includes(p%12)){g.fillStyle=css('--black');g.globalAlpha=mw?.3:1;g.fillRect(0,y,w,H)}g.globalAlpha=mw?.4:1;g.fillStyle=css('--line');g.fillRect(0,y+H-1,w,1);g.globalAlpha=1}
+ for(let t=Math.floor(sx/PPT()/480)*480;x(t)<w;t+=480){g.fillStyle=css('--line');g.fillRect(x(t),0,t%1920?1:3,h)}
+ if(por.src&&por.naturalWidth){const q=Math.min(h/por.naturalHeight,w*.6/por.naturalWidth),pw=por.naturalWidth*q,ph=por.naturalHeight*q;g.globalAlpha=porA;g.drawImage(por,w-pw,h-ph,pw,ph);g.globalAlpha=1}
+ let prev=null;const k=spt()*1000;
+ for(const n of notes()){const a=x(n.s),y=Y(n.p);if(a<w+100&&x(n.s+n.d)>-100){g.fillStyle=css(n===sel?'--hot':'--note');g.globalAlpha=.8;g.fillRect(a,y+1,Math.max(2,n.d*PPT()-1),H-2);g.globalAlpha=1;g.fillStyle=css('--fg');g.fillText(n.l,a+2,y-1);
+   g.strokeStyle=css('--hot');g.lineWidth=1.8;g.beginPath();for(let ms=prev&&prev.s+prev.d>=n.s?Math.min(0,n.pts?.[0][0]??-40):0;ms<=n.d*k;ms+=8)g.lineTo(x(n.s+ms/k),y+H/2-cents(n,prev,ms)/100*H);g.stroke()}prev=n}
+ g.fillStyle=css('--panel');g.fillRect(0,0,36,h);g.fillStyle=css('--fg');for(let p=0;p<128;p+=12)g.fillText('C'+(p/12-1),6,Y(p)+12);
+ if(t0!==null){g.fillStyle=css('--hot');g.fillRect(x(Math.max(0,ac.currentTime-t0)/spt()),0,2,h)}}
+
+let audio=null;
+async function loadAudio(f){ac??=new AudioContext();audio=await ac.decodeAudioData(await f.arrayBuffer());$('an').textContent=`${f.name}（${audio.numberOfChannels>1?'双声道':'单声道'}）`;layout();say('音频已导入')}
+function setPortrait(blob){if(por.src)URL.revokeObjectURL(por.src);por=new Image();if(blob){por.onload=draw;por.src=URL.createObjectURL(blob)}draw()}
+async function loadPortrait(f){if(!/\.zip$/i.test(f.name)){porA=.67;setPortrait(f);return say('立绘已载入')}
+ const z=await JSZip.loadAsync(f,{decodeFileName:text}),y=z.file(/(^|\/)character\.yaml$/i)[0],cy=y?jsyaml.load(text(await y.async('uint8array')))||{}:{};
+ const p=cy.portrait&&z.file(y.name.replace(/[^/]*$/,'')+cy.portrait.replace(/\\/g,'/'));if(!p)throw Error('zip 里没有立绘，请直接选图片');
+ porA=cy.portrait_opacity??.67;setPortrait(await p.async('blob'));say('立绘已载入')}
+let run=0,rec=null;
+function stop(done){run++;live.forEach(s=>{try{s.stop()}catch{}});live=[];t0=null;$('bgv').pause();if(rec){rec.keep=done===true;rec.stop();rec=null}draw()}
+async function play(record){stop();const id=run;ac??=new AudioContext();await ac.resume();
+ const v=$('bgv'),r=$('roll'),off=+$('off').value||0;let dest;
+ if(!v.hidden){v.currentTime=0;await v.play().catch(()=>{})}
+ if(id!==run)return;
+ if(record){dest=new MediaStreamAudioDestinationNode(ac,{channelCount:2});const type=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t)),parts=[];
+  const m=new MediaRecorder(new MediaStream([...$('cv').captureStream(30).getVideoTracks(),...dest.stream.getAudioTracks()]),{mimeType:type,videoBitsPerSecond:4e6,audioBitsPerSecond:256000});
+  m.ondataavailable=e=>parts.push(e.data);m.onstop=async()=>{if(!m.keep)return;try{await dl.save({filename:`${name}.${type.includes('mp4')?'mp4':'webm'}`,data:new Blob(parts)});say('视频已导出')}catch(e){say('视频未保存：'+e.message)}};m.start();rec=m}
+ t0=ac.currentTime+.2;
+ if(audio){const src=ac.createBufferSource();src.buffer=audio;src.connect(ac.destination);if(dest)src.connect(dest);src.start(t0+Math.max(0,off),Math.max(0,-off));live=[src]}
+ say(record?'录制中，请保持页面在前台（按停止取消）':audio?'播放中':'没有导入音频，静音播放');
+ const end=Math.max(0,audio?audio.duration+off:0,...notes().map(n=>(n.s+n.d)*spt()));
+ (function tick(){if(id!==run)return;const el=Math.max(0,ac.currentTime-t0),tk=el/spt(),f=F(),n=notes().find(n=>n.s+n.d>tk);
+  r.scrollLeft=(tk*PPT()-160)/f;if(n)r.scrollTop+=(((127-n.p)*H-170)/f-r.scrollTop)*.1;
+  if(!v.hidden&&v.duration&&Math.abs(v.currentTime-el%v.duration)>.4)v.currentTime=el%v.duration;
+  if(ac.currentTime>t0+end+.3)return stop(true);draw();requestAnimationFrame(tick)})()}
+$('play').onclick=()=>play(false);
+$('vid').onclick=()=>{if(!notes().length&&!audio)return say('请先导入工程或音频');if(!dl||!window.MediaRecorder||!$('cv').captureStream)return say('此环境无法导出视频，请用电脑浏览器打开');play(true).catch(e=>{stop();say('录制失败：'+e.message)})};
+
+let sjis;
+function encSJIS(s){if(!sjis){sjis={};const d=new TextDecoder('shift_jis');for(let a=0x81;a<=0xfc;a++)for(let b=0x40;b<=0xfc;b++){const c=d.decode(new Uint8Array([a,b]));if(c.length===1&&c!=='\ufffd')sjis[c]??=[a,b]}}
+ return new Uint8Array([...s].flatMap(c=>c.charCodeAt(0)<128?c.charCodeAt(0):sjis[c]||63))}
+const X=s=>s.replace(/[<>&\]]/g,c=>'&#'+c.charCodeAt(0)+';');
+function mono(){const a=[];for(const n of notes()){const p=a.at(-1);if(p&&p.s+p.d>n.s)p.d=n.s-p.s;a.push({...n})}return a.filter(n=>n.d>0)}
+function midi(){const ev=[],te=new TextEncoder,vl=v=>{const o=[v&127];while(v>>=7)o.unshift(v&127|128);return o};
+ for(const n of notes()){const l=[...te.encode(n.l)];ev.push([n.s,1,[255,5,...vl(l.length),...l]],[n.s,2,[144,n.p,100]],[n.s+n.d,0,[128,n.p,0]])}
+ ev.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const us=Math.round(6e7/$('bpm').value),d=[0,255,81,3,us>>16,us>>8&255,us&255];let t=0;
+ for(const[at,,b]of ev){d.push(...vl(at-t),...b);t=at}d.push(0,255,47,0);const L=d.length;
+ return new Uint8Array([77,84,104,100,0,0,0,6,0,0,0,1,1,224,77,84,114,107,L>>>24,L>>16&255,L>>8&255,L&255,...d])}
+const make={
+ ust(){let pos=0,i=0,o=`[#VERSION]\r\nUST Version1.2\r\n[#SETTING]\r\nTempo=${$('bpm').value}\r\nTracks=1\r\nMode2=True\r\n`;
+  const add=(d,l,p)=>o+=`[#${String(i++).padStart(4,'0')}]\r\nLength=${d}\r\nLyric=${l}\r\nNoteNum=${p}\r\n`;
+  for(const n of mono()){if(n.s>pos)add(n.s-pos,'R',60);add(n.d,n.l,n.p);pos=n.s+n.d}return encSJIS(o+'[#TRACKEND]\r\n')},
+ ustx(){const bpm=+$('bpm').value;return jsyaml.dump({name,ustx_version:'0.6',resolution:480,bpm,beat_per_bar:4,beat_unit:4,time_signatures:[{bar_position:0,beat_per_bar:4,beat_unit:4}],tempos:[{position:0,bpm}],tracks:[{}],voice_parts:[{name,track_no:0,position:0,notes:mono().map(n=>({position:n.s,duration:n.d,tone:n.p,lyric:n.l,pitch:{data:[{x:-40,y:0,shape:'io'},{x:40,y:0,shape:'io'}],snap_first:true},vibrato:{length:0,period:175,depth:25,in:10,out:10,shift:0,drift:0}}))}]})},
+ svp(){return JSON.stringify({version:100,time:{meter:[{index:0,numerator:4,denominator:4}],tempo:[{position:0,bpm:+$('bpm').value}]},library:[],tracks:[{name,mainGroup:{name:'main',uuid:crypto.randomUUID(),parameters:{},notes:mono().map(n=>({onset:n.s*B,duration:n.d*B,lyrics:n.l,phonemes:'',pitch:n.p,attributes:{}}))},mainRef:{blickOffset:0,pitchOffset:0},groups:[]}]})},
+ vsqx(){const a=mono();return`<?xml version="1.0" encoding="UTF-8"?><vsq4 xmlns="http://www.yamaha.co.jp/vocaloid/schema/vsq4/"><masterTrack><resolution>480</resolution><preMeasure>0</preMeasure><timeSig><m>0</m><nu>4</nu><de>4</de></timeSig><tempo><t>0</t><v>${Math.round($('bpm').value*100)}</v></tempo></masterTrack><vsTrack><tNo>0</tNo><vsPart><t>0</t><playTime>${a.at(-1).s+a.at(-1).d}</playTime>${a.map(n=>`<note><t>${n.s}</t><dur>${n.d}</dur><n>${n.p}</n><v>64</v><y>${X(n.l)}</y><p>a</p></note>`).join('')}</vsPart></vsTrack></vsq4>`},
+ async vpr(){const a=mono(),z=new JSZip;z.file('Project/sequence.json',JSON.stringify({version:{major:5,minor:0,revision:0},title:name,masterTrack:{tempo:{events:[{pos:0,value:Math.round($('bpm').value*100)}]},timeSig:{events:[{bar:0,numer:4,denom:4}]}},tracks:[{type:0,name,parts:[{pos:0,duration:a.at(-1).s+a.at(-1).d,notes:a.map(n=>({pos:n.s,duration:n.d,number:n.p,lyric:n.l,velocity:64}))}]}]}));return z.generateAsync({type:'uint8array'})},
+ mid:midi};
+$('exp').onclick=async()=>{if(!notes().length)return say('请先导入工程');if(!dl)return say('此处无法保存文件，请在 Claude 里或浏览器中打开本页面');
+ try{const f=$('fmt').value,z=new JSZip;say('生成中…');z.file(`${name}.${f}`,await make[f]());await dl.save({filename:`${name}-${f}.zip`,data:await z.generateAsync({type:'blob'})});say('已导出，解压即可使用')}catch(e){say('导出未完成：'+e.message)}};
+
+const guard=fn=>async e=>{const f=e.target.files[0];if(!f)return;stop();try{await fn(f,[...e.target.files])}catch(x){say('读取失败：'+x.message)}e.target.value=''};
+function clearBg(){for(const id of ['bgv','bgi']){const el=$(id);if(el.src)URL.revokeObjectURL(el.src);el.removeAttribute('src');el.hidden=true}$('bgv').load();document.body.classList.remove('bg');draw()}
+$('bgf').onchange=e=>{const f=e.target.files[0];if(!f)return;clearBg();const vid=!f.type.startsWith('image/'),el=$(vid?'bgv':'bgi');el.onerror=()=>{clearBg();say('背景无法显示，MP4 请用 H.264 编码')};el.onloadeddata=el.onload=el.onseeked=()=>{if(t0===null)draw()};el.src=URL.createObjectURL(f);el.hidden=false;document.body.classList.add('bg');if(vid){el.load();el.play().then(()=>{el.pause();draw()}).catch(()=>{})}draw();e.target.value=''};
+$('bgx').onclick=clearBg;$('bgo').oninput=e=>{draw()};
+$('proj').onchange=guard(parse);$('au').onchange=guard(loadAudio);$('pf').onchange=guard(loadPortrait);
+$('trk').onchange=e=>{stop();cur=+e.target.value;sel=null;layout(true)};
+$('stop').onclick=()=>{stop();say('已停止')};
+$('roll').onscroll=()=>{if(t0===null)draw()};$('zoom').oninput=()=>layout();onresize=()=>layout();
+$('cv').onclick=e=>{const b=$('cv').getBoundingClientRect(),f=F(),t=((e.clientX-b.left+$('roll').scrollLeft)*f-40)/PPT(),p=127-Math.floor((e.clientY-b.top+$('roll').scrollTop)*f/H);
+ sel=notes().find(n=>n.p===p&&t>=n.s&&t<=n.s+n.d)||null;$('ly').value=sel?.l||'';$('nn').value=sel?.p??'';draw()};
+$('ly').oninput=e=>{if(sel){sel.l=e.target.value;draw()}};
+$('nn').onchange=e=>{if(sel){sel.p=Math.max(0,Math.min(127,+e.target.value|0));draw()}};
+layout();$('roll').scrollTop=(127-72)*H/F();
+</script></body></html>
