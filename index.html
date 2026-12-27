@@ -22,14 +22,16 @@ label.b:focus-within{outline:2px solid var(--hot)}
 <h1>调音工程预览台</h1>
 <div class="bar">
 <label class="b">导入工程<input type="file" id="proj" accept=".ust,.ustx,.vsqx,.vpr,.svp,.mid,.midi"></label>
-<label class="b">导入音频 (WAV/MP3)<input type="file" id="au" accept=".wav,.mp3,audio/*"></label>
+<label class="b">导入音频 (WAV/MP3)<input type="file" id="au" multiple accept=".wav,.mp3,audio/*"></label>
 <label class="b">载入立绘 (图片/音源zip)<input type="file" id="pf" accept="image/*,.zip,application/zip"></label>
 <select id="trk" aria-label="轨道"></select></div>
 <div class="bar"><label class="b">载入背景 (MP4/图片)<input type="file" id="bgf" accept="video/mp4,video/*,image/*"></label><button id="bgx">移除背景</button>浓度 <input id="bgo" type="range" min="10" max="100" value="50" aria-label="背景浓度"></div>
 <div class="bar"><button id="play">播放</button><button id="stop">停止</button>
 BPM <input id="bpm" type="number" value="120" style="width:5em">
 缩放 <input id="zoom" type="range" min="3" max="40" value="12"></div>
-<div class="bar">编码 <select id="enc"><option value="auto">自动<option value="shift_jis">Shift-JIS<option value="gbk">GBK<option value="utf-8">UTF-8</select> 音频延后(秒) <input id="off" type="number" step="0.05" value="0" style="width:5em"> <span id="an"></span></div>
+<div class="bar">编码 <select id="enc"><option value="auto">自动<option value="shift_jis">Shift-JIS<option value="gbk">GBK<option value="utf-8">UTF-8</select></div>
+<div id="al"></div>
+<div class="bar"><button id="mix">合成音轨导出 WAV</button><label><input type="checkbox" id="mono"> 转成单声道</label></div>
 <div id="msg" role="status">导入工程和 WAV/MP3 音频后点播放。</div>
 <div id="roll"><canvas id="cv"></canvas><div id="space"></div></div>
 <div class="bar">选中音符 歌词 <input id="ly" style="width:6em"> 音高 <input id="nn" type="number" style="width:5em"></div>
@@ -87,7 +89,7 @@ function cents(n,prev,ms){const near=prev&&prev.s+prev.d>=n.s,d0=near?(prev.p-n.
  let c=P.at(-1)[1];if(ms<=P[0][0])c=P[0][1];else for(let i=1;i<P.length;i++)if(ms<=P[i][0]){const[a,u]=P[i-1],[b,v]=P[i];c=u+(v-u)*(1-Math.cos(Math.PI*(ms-a)/(b-a||1)))/2;break}
  const[len,per,dep,fi,fo]=n.vib||[];if(len>0&&per>0){const D=n.d*spt()*1000,L=D*len/100,t=ms-(D-L);if(t>0&&ms<D)c+=dep*Math.max(0,Math.min(1,t/(L*fi/100||1),(D-ms)/(L*fo/100||1)))*Math.sin(2*Math.PI*t/per)}
  return c}
-function layout(jump){const r=$('roll'),f=F(),end=Math.max(1920,audio?audio.duration/spt():0,...notes().map(n=>n.s+n.d)),h=r.clientWidth*9/16;
+function layout(jump){const r=$('roll'),f=F(),end=Math.max(1920,audioEnd()/spt(),...notes().map(n=>n.s+n.d)),h=r.clientWidth*9/16;
  $('space').style.cssText=`width:${(40+end*PPT()+600)/f}px;height:${128*H/f-h}px`;
  if(jump&&notes()[0])r.scrollTo(0,((127-notes()[0].p)*H-160)/f);draw()}
 function draw(){const r=$('roll'),c=$('cv'),g=c.getContext('2d'),w=640,h=360,f=F(),css=v=>getComputedStyle(document.documentElement).getPropertyValue(v);
@@ -104,8 +106,25 @@ function draw(){const r=$('roll'),c=$('cv'),g=c.getContext('2d'),w=640,h=360,f=F
  g.fillStyle=css('--panel');g.fillRect(0,0,36,h);g.fillStyle=css('--fg');for(let p=0;p<128;p+=12)g.fillText('C'+(p/12-1),6,Y(p)+12);
  if(t0!==null){g.fillStyle=css('--hot');g.fillRect(x(Math.max(0,ac.currentTime-t0)/spt()),0,2,h)}}
 
-let audio=null;
-async function loadAudio(f){ac??=new AudioContext();audio=await ac.decodeAudioData(await f.arrayBuffer());$('an').textContent=`${f.name}（${audio.numberOfChannels>1?'双声道':'单声道'}）`;layout();say('音频已导入')}
+let atr=[];
+function audioEnd(){return Math.max(0,...atr.map(t=>t.buf.duration+t.off))}
+function listAudio(){$('al').replaceChildren(...atr.map(t=>{const d=document.createElement('div');d.className='bar';
+ const add=(label,type,val,fn,attr={})=>{const l=document.createElement('label'),i=document.createElement('input');Object.assign(i,{type,...attr,value:val});if(type==='range')i.style.width='7em';if(type==='number')i.style.width='5em';i.oninput=()=>fn(i);l.append(label+' ',i);d.append(l);return i};
+ d.append(`${t.name}（${t.buf.numberOfChannels>1?'双声道':'单声道'}）`);
+ add('音量','range',t.vol,i=>{t.vol=+i.value;if(t.g)t.g.gain.value=t.mute?0:t.vol},{min:0,max:1.5,step:.01});
+ add('延后秒','number',t.off,i=>{t.off=+i.value||0;layout()},{step:.05});
+ add('静音','checkbox','',i=>{t.mute=i.checked;if(t.g)t.g.gain.value=t.mute?0:t.vol}).checked=t.mute;
+ const x=document.createElement('button');x.textContent='删除';x.onclick=()=>{stop();atr=atr.filter(a=>a!==t);listAudio();layout()};d.append(x);return d}))}
+async function loadAudio(_,files){ac??=new AudioContext();for(const f of files)atr.push({name:f.name,buf:await ac.decodeAudioData(await f.arrayBuffer()),vol:1,off:0,mute:false});listAudio();layout();say('音频已导入')}
+function schedule(ctx,at,outs){return atr.map(t=>{const src=ctx.createBufferSource(),g=ctx.createGain();src.buffer=t.buf;g.gain.value=t.mute?0:t.vol;g.channelCountMode='explicit';g.channelCount=$('mono').checked?1:2;src.connect(g);outs.forEach(o=>g.connect(o));src.start(at+Math.max(0,t.off),Math.max(0,-t.off));if(ctx===ac)t.g=g;return src})}
+$('mono').onchange=e=>atr.forEach(t=>{if(t.g)t.g.channelCount=e.target.checked?1:2});
+$('mix').onclick=async()=>{const sec=audioEnd();if(!sec)return say('请先导入音频');
+ try{say('合成中…');const ch=$('mono').checked?1:2,o=new OfflineAudioContext(ch,Math.ceil(sec*ac.sampleRate),ac.sampleRate);schedule(o,0,[o.destination]);
+  const b=await o.startRendering(),L=b.getChannelData(0),R=b.getChannelData(ch-1);let peak=1;for(let i=0;i<L.length;i++)peak=Math.max(peak,Math.abs(L[i]),Math.abs(R[i]));
+  const v=new DataView(new ArrayBuffer(44+L.length*2*ch)),w=(p,s)=>[...s].forEach((c,i)=>v.setUint8(p+i,c.charCodeAt(0))),u32=(p,x)=>v.setUint32(p,x,true),u16=(p,x)=>v.setUint16(p,x,true);
+  w(0,'RIFF');u32(4,36+L.length*2*ch);w(8,'WAVEfmt ');u32(16,16);u16(20,1);u16(22,ch);u32(24,b.sampleRate);u32(28,b.sampleRate*2*ch);u16(32,2*ch);u16(34,16);w(36,'data');u32(40,L.length*2*ch);
+  for(let i=0;i<L.length;i++){v.setInt16(44+i*2*ch,L[i]/peak*32767,true);if(ch>1)v.setInt16(46+i*4,R[i]/peak*32767,true)}
+  const z=new JSZip();z.file(`${name}-mix.wav`,v.buffer);await dl.save({filename:`${name}-mix.zip`,data:await z.generateAsync({type:'blob'})});say('合成已导出')}catch(e){say('合成未完成：'+e.message)}};
 function setPortrait(blob){if(por.src)URL.revokeObjectURL(por.src);por=new Image();if(blob){por.onload=draw;por.src=URL.createObjectURL(blob)}draw()}
 async function loadPortrait(f){if(!/\.zip$/i.test(f.name)){porA=.67;setPortrait(f);return say('立绘已载入')}
  const z=await JSZip.loadAsync(f,{decodeFileName:text}),y=z.file(/(^|\/)character\.yaml$/i)[0],cy=y?jsyaml.load(text(await y.async('uint8array')))||{}:{};
@@ -114,22 +133,22 @@ async function loadPortrait(f){if(!/\.zip$/i.test(f.name)){porA=.67;setPortrait(
 let run=0,rec=null;
 function stop(done){run++;live.forEach(s=>{try{s.stop()}catch{}});live=[];t0=null;$('bgv').pause();if(rec){rec.keep=done===true;rec.stop();rec=null}draw()}
 async function play(record){stop();const id=run;ac??=new AudioContext();await ac.resume();
- const v=$('bgv'),r=$('roll'),off=+$('off').value||0;let dest;
+ const v=$('bgv'),r=$('roll');let dest;
  if(!v.hidden){v.currentTime=0;await v.play().catch(()=>{})}
  if(id!==run)return;
  if(record){dest=new MediaStreamAudioDestinationNode(ac,{channelCount:2});const type=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t)),parts=[];
   const m=new MediaRecorder(new MediaStream([...$('cv').captureStream(30).getVideoTracks(),...dest.stream.getAudioTracks()]),{mimeType:type,videoBitsPerSecond:4e6,audioBitsPerSecond:256000});
   m.ondataavailable=e=>parts.push(e.data);m.onstop=async()=>{if(!m.keep)return;try{await dl.save({filename:`${name}.${type.includes('mp4')?'mp4':'webm'}`,data:new Blob(parts)});say('视频已导出')}catch(e){say('视频未保存：'+e.message)}};m.start();rec=m}
  t0=ac.currentTime+.2;
- if(audio){const src=ac.createBufferSource();src.buffer=audio;src.connect(ac.destination);if(dest)src.connect(dest);src.start(t0+Math.max(0,off),Math.max(0,-off));live=[src]}
- say(record?'录制中，请保持页面在前台（按停止取消）':audio?'播放中':'没有导入音频，静音播放');
- const end=Math.max(0,audio?audio.duration+off:0,...notes().map(n=>(n.s+n.d)*spt()));
+ live=schedule(ac,t0,dest?[ac.destination,dest]:[ac.destination]);
+ say(record?'录制中，请保持页面在前台（按停止取消）':atr.length?'播放中':'没有导入音频，静音播放');
+ const end=Math.max(audioEnd(),...notes().map(n=>(n.s+n.d)*spt()));
  (function tick(){if(id!==run)return;const el=Math.max(0,ac.currentTime-t0),tk=el/spt(),f=F(),n=notes().find(n=>n.s+n.d>tk);
   r.scrollLeft=(tk*PPT()-160)/f;if(n)r.scrollTop+=(((127-n.p)*H-170)/f-r.scrollTop)*.1;
   if(!v.hidden&&v.duration&&Math.abs(v.currentTime-el%v.duration)>.4)v.currentTime=el%v.duration;
   if(ac.currentTime>t0+end+.3)return stop(true);draw();requestAnimationFrame(tick)})()}
 $('play').onclick=()=>play(false);
-$('vid').onclick=()=>{if(!notes().length&&!audio)return say('请先导入工程或音频');if(!dl||!window.MediaRecorder||!$('cv').captureStream)return say('此环境无法导出视频，请用电脑浏览器打开');play(true).catch(e=>{stop();say('录制失败：'+e.message)})};
+$('vid').onclick=()=>{if(!notes().length&&!atr.length)return say('请先导入工程或音频');if(!dl||!window.MediaRecorder||!$('cv').captureStream)return say('此环境无法导出视频，请用电脑浏览器打开');play(true).catch(e=>{stop();say('录制失败：'+e.message)})};
 
 let sjis;
 function encSJIS(s){if(!sjis){sjis={};const d=new TextDecoder('shift_jis');for(let a=0x81;a<=0xfc;a++)for(let b=0x40;b<=0xfc;b++){const c=d.decode(new Uint8Array([a,b]));if(c.length===1&&c!=='\ufffd')sjis[c]??=[a,b]}}
