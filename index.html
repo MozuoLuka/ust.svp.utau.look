@@ -35,7 +35,8 @@ BPM <input id="bpm" type="number" value="120" style="width:5em">
 <div id="msg" role="status">导入工程和 WAV/MP3 音频后点播放。</div>
 <div id="roll"><canvas id="cv"></canvas><div id="space"></div></div>
 <div class="bar">选中音符 歌词 <input id="ly" style="width:6em"> 音高 <input id="nn" type="number" style="width:5em"></div>
-<div class="bar">导出为 <select id="fmt"><option>ust<option>ustx<option>vsqx<option>vpr<option>svp<option>mid</select><button id="exp">导出 (zip)</button><button id="vid">导出视频</button></div>
+<div class="bar">导出为 <select id="fmt"><option>ust<option>ustx<option>vsqx<option>vpr<option>svp<option>mid</select><button id="exp">导出 (zip)</button><button id="vid">合成 MP4 视频</button></div>
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
 <script>
@@ -104,7 +105,7 @@ function draw(){const r=$('roll'),c=$('cv'),g=c.getContext('2d'),w=640,h=360,f=F
  for(const n of notes()){const a=x(n.s),y=Y(n.p);if(a<w+100&&x(n.s+n.d)>-100){g.fillStyle=css(n===sel?'--hot':'--note');g.globalAlpha=.8;g.fillRect(a,y+1,Math.max(2,n.d*PPT()-1),H-2);g.globalAlpha=1;g.fillStyle=css('--fg');g.fillText(n.l,a+2,y-1);
    g.strokeStyle=css('--hot');g.lineWidth=1.8;g.beginPath();for(let ms=prev&&prev.s+prev.d>=n.s?Math.min(0,n.pts?.[0][0]??-40):0;ms<=n.d*k;ms+=8)g.lineTo(x(n.s+ms/k),y+H/2-cents(n,prev,ms)/100*H);g.stroke()}prev=n}
  g.fillStyle=css('--panel');g.fillRect(0,0,36,h);g.fillStyle=css('--fg');for(let p=0;p<128;p+=12)g.fillText('C'+(p/12-1),6,Y(p)+12);
- if(t0!==null){g.fillStyle=css('--hot');g.fillRect(x(Math.max(0,ac.currentTime-t0)/spt()),0,2,h)}}
+ if(t0!==null||clock!==null){g.fillStyle=css('--hot');g.fillRect(x((clock??Math.max(0,ac.currentTime-t0))/spt()),0,2,h)}}
 
 let atr=[];
 function audioEnd(){return Math.max(0,...atr.map(t=>t.buf.duration+t.off))}
@@ -130,25 +131,39 @@ async function loadPortrait(f){if(!/\.zip$/i.test(f.name)){porA=.67;setPortrait(
  const z=await JSZip.loadAsync(f,{decodeFileName:text}),y=z.file(/(^|\/)character\.yaml$/i)[0],cy=y?jsyaml.load(text(await y.async('uint8array')))||{}:{};
  const p=cy.portrait&&z.file(y.name.replace(/[^/]*$/,'')+cy.portrait.replace(/\\/g,'/'));if(!p)throw Error('zip 里没有立绘，请直接选图片');
  porA=cy.portrait_opacity??.67;setPortrait(await p.async('blob'));say('立绘已载入')}
-let run=0,rec=null;
-function stop(done){run++;live.forEach(s=>{try{s.stop()}catch{}});live=[];t0=null;$('bgv').pause();if(rec){rec.keep=done===true;rec.stop();rec=null}draw()}
-async function play(record){stop();const id=run;ac??=new AudioContext();await ac.resume();
- const v=$('bgv'),r=$('roll');let dest;
+let run=0,clock=null;
+function stop(){run++;live.forEach(s=>{try{s.stop()}catch{}});live=[];t0=null;clock=null;$('bgv').pause();draw()}
+const total=()=>Math.max(audioEnd(),...notes().map(n=>(n.s+n.d)*spt()));
+function follow(el){const r=$('roll'),f=F(),tk=el/spt(),n=notes().find(n=>n.s+n.d>tk);r.scrollLeft=(tk*PPT()-160)/f;if(n)r.scrollTop+=(((127-n.p)*H-170)/f-r.scrollTop)*.1}
+$('play').onclick=async()=>{stop();const id=run;ac??=new AudioContext();await ac.resume();const v=$('bgv');
  if(!v.hidden){v.currentTime=0;await v.play().catch(()=>{})}
- if(id!==run)return;
- if(record){dest=new MediaStreamAudioDestinationNode(ac,{channelCount:2});const type=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t)),parts=[];
-  const m=new MediaRecorder(new MediaStream([...$('cv').captureStream(30).getVideoTracks(),...dest.stream.getAudioTracks()]),{mimeType:type,videoBitsPerSecond:4e6,audioBitsPerSecond:256000});
-  m.ondataavailable=e=>parts.push(e.data);m.onstop=async()=>{if(!m.keep)return;try{await dl.save({filename:`${name}.${type.includes('mp4')?'mp4':'webm'}`,data:new Blob(parts)});say('视频已导出')}catch(e){say('视频未保存：'+e.message)}};m.start();rec=m}
- t0=ac.currentTime+.2;
- live=schedule(ac,t0,dest?[ac.destination,dest]:[ac.destination]);
- say(record?'录制中，请保持页面在前台（按停止取消）':atr.length?'播放中':'没有导入音频，静音播放');
- const end=Math.max(audioEnd(),...notes().map(n=>(n.s+n.d)*spt()));
- (function tick(){if(id!==run)return;const el=Math.max(0,ac.currentTime-t0),tk=el/spt(),f=F(),n=notes().find(n=>n.s+n.d>tk);
-  r.scrollLeft=(tk*PPT()-160)/f;if(n)r.scrollTop+=(((127-n.p)*H-170)/f-r.scrollTop)*.1;
+ if(id!==run)return;t0=ac.currentTime+.2;live=schedule(ac,t0,[ac.destination]);say(atr.length?'播放中':'没有导入音频，静音播放');const end=total();
+ (function tick(){if(id!==run)return;const el=Math.max(0,ac.currentTime-t0);follow(el);
   if(!v.hidden&&v.duration&&Math.abs(v.currentTime-el%v.duration)>.4)v.currentTime=el%v.duration;
-  if(ac.currentTime>t0+end+.3)return stop(true);draw();requestAnimationFrame(tick)})()}
-$('play').onclick=()=>play(false);
-$('vid').onclick=()=>{if(!notes().length&&!atr.length)return say('请先导入工程或音频');if(!dl||!window.MediaRecorder||!$('cv').captureStream)return say('此环境无法导出视频，请用电脑浏览器打开');play(true).catch(e=>{stop();say('录制失败：'+e.message)})};
+  if(ac.currentTime>t0+end+.3)return stop();draw();requestAnimationFrame(tick)})()};
+const nap=()=>new Promise(r=>setTimeout(r,4));
+const seek=(v,t)=>new Promise(r=>{const done=()=>{clearTimeout(x);v.removeEventListener('seeked',done);r()},x=setTimeout(done,2000);v.addEventListener('seeked',done);v.currentTime=t});
+async function makeVideo(id){ac??=new AudioContext();if(!window.VideoEncoder||!window.Mp4Muxer)throw Error('此浏览器不支持网页合成，请用电脑版 Chrome 或 Edge');
+ const fps=30,sr=48000,sec=total()+.3,ch=$('mono').checked?1:2,v=$('bgv');let acodec,fail;
+ const vcfg={codec:'avc1.4d001f',width:1280,height:720,bitrate:4e6,framerate:fps};
+ if(!(await VideoEncoder.isConfigSupported(vcfg)).supported)throw Error('此浏览器无法编码 H.264');
+ if(atr.length){if(!window.AudioEncoder)throw Error('此浏览器无法编码声音');for(const[c,m]of[['mp4a.40.2','aac'],['opus','opus']])if((await AudioEncoder.isConfigSupported({codec:c,sampleRate:sr,numberOfChannels:ch,bitrate:192000})).supported){acodec=[c,m];break}if(!acodec)throw Error('此浏览器无法编码声音')}
+ const mux=new Mp4Muxer.Muxer({target:new Mp4Muxer.ArrayBufferTarget(),fastStart:'in-memory',video:{codec:'avc',width:1280,height:720},...(acodec&&{audio:{codec:acodec[1],numberOfChannels:ch,sampleRate:sr}})});
+ const error=e=>fail=e,ve=new VideoEncoder({output:(c,m)=>mux.addVideoChunk(c,m),error});ve.configure(vcfg);
+ if(acodec){const o=new OfflineAudioContext(ch,Math.ceil(sec*sr),sr);schedule(o,0,[o.destination]);const b=await o.startRendering(),D=[...Array(ch)].map((_,c)=>b.getChannelData(c));
+  let peak=1;for(const d of D)for(const x of d)peak=Math.max(peak,Math.abs(x));
+  const ae=new AudioEncoder({output:(c,m)=>mux.addAudioChunk(c,m),error});ae.configure({codec:acodec[0],sampleRate:sr,numberOfChannels:ch,bitrate:192000});
+  for(let i=0;i<b.length;i+=4800){const n=Math.min(4800,b.length-i),data=new Float32Array(n*ch);D.forEach((d,c)=>{for(let j=0;j<n;j++)data[c*n+j]=d[i+j]/peak});
+   const a=new AudioData({format:'f32-planar',sampleRate:sr,numberOfFrames:n,numberOfChannels:ch,timestamp:Math.round(i/sr*1e6),data});ae.encode(a);a.close()}
+  await ae.flush();ae.close()}
+ const N=Math.ceil(sec*fps);
+ for(let i=0;i<N;i++){if(id!==run||fail)break;clock=i/fps;follow(clock);if(!v.hidden&&v.duration)await seek(v,clock%v.duration);draw();
+  const fr=new VideoFrame($('cv'),{timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)});ve.encode(fr,{keyFrame:i%60===0});fr.close();
+  while(ve.encodeQueueSize>4&&!fail)await nap();if(i%15===0){say(`合成中 ${Math.round(i/N*100)}%（按停止取消）`);await nap()}}
+ if(fail)throw fail;if(id!==run){ve.close();return}
+ await ve.flush();ve.close();mux.finalize();clock=null;draw();await dl.save({filename:`${name}.mp4`,data:new Blob([mux.target.buffer],{type:'video/mp4'})});say('视频已导出')}
+$('vid').onclick=async()=>{if(!notes().length&&!atr.length)return say('请先导入工程或音频');stop();$('vid').disabled=true;
+ try{await makeVideo(run)}catch(e){stop();say('合成未完成：'+e.message)}$('vid').disabled=false};
 
 let sjis;
 function encSJIS(s){if(!sjis){sjis={};const d=new TextDecoder('shift_jis');for(let a=0x81;a<=0xfc;a++)for(let b=0x40;b<=0xfc;b++){const c=d.decode(new Uint8Array([a,b]));if(c.length===1&&c!=='\ufffd')sjis[c]??=[a,b]}}
