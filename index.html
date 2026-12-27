@@ -32,6 +32,8 @@ BPM <input id="bpm" type="number" value="120" style="width:5em">
 <div class="bar">编码 <select id="enc"><option value="auto">自动<option value="shift_jis">Shift-JIS<option value="gbk">GBK<option value="utf-8">UTF-8</select></div>
 <div id="al"></div>
 <div class="bar"><button id="mix">合成音轨导出 WAV</button><label><input type="checkbox" id="mono"> 转成单声道</label></div>
+<progress id="pg" max="100" value="0" aria-label="合成进度" style="width:100%" hidden></progress>
+<button id="sv" hidden>保存 MP4 视频</button>
 <div id="msg" role="status">导入工程和 WAV/MP3 音频后点播放。</div>
 <div id="roll"><canvas id="cv"></canvas><div id="space"></div></div>
 <div class="bar">选中音符 歌词 <input id="ly" style="width:6em"> 音高 <input id="nn" type="number" style="width:5em"></div>
@@ -159,11 +161,13 @@ async function makeVideo(id){ac??=new AudioContext();if(!window.VideoEncoder||!w
  const N=Math.ceil(sec*fps);
  for(let i=0;i<N;i++){if(id!==run||fail)break;clock=i/fps;follow(clock);if(!v.hidden&&v.duration)await seek(v,clock%v.duration);draw();
   const fr=new VideoFrame($('cv'),{timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)});ve.encode(fr,{keyFrame:i%60===0});fr.close();
-  while(ve.encodeQueueSize>4&&!fail)await nap();if(i%15===0){say(`合成中 ${Math.round(i/N*100)}%（按停止取消）`);await nap()}}
+  while(ve.encodeQueueSize>4&&!fail)await nap();if(i%15===0){$('pg').value=i/N*100;say(`合成中 ${Math.round(i/N*100)}%（按停止取消）`);await nap()}}
  if(fail)throw fail;if(id!==run){ve.close();return}
- await ve.flush();ve.close();mux.finalize();clock=null;draw();await dl.save({filename:`${name}.mp4`,data:new Blob([mux.target.buffer],{type:'video/mp4'})});say('视频已导出')}
-$('vid').onclick=async()=>{if(!notes().length&&!atr.length)return say('请先导入工程或音频');stop();$('vid').disabled=true;
- try{await makeVideo(run)}catch(e){stop();say('合成未完成：'+e.message)}$('vid').disabled=false};
+ await ve.flush();ve.close();mux.finalize();clock=null;draw();video=new Blob([mux.target.buffer],{type:'video/mp4'});videoName=`${name}.mp4`;$('pg').value=100;$('sv').hidden=false;say(`合成完成（${(video.size/1048576).toFixed(1)} MB），点“保存 MP4 视频”`)}
+let video=null,videoName='';
+$('sv').onclick=async()=>{try{await dl.save({filename:videoName,data:video});say('已发起保存，没看到文件可以再点一次')}catch(e){say('保存未完成：'+(e.message||e.code))}};
+$('vid').onclick=async()=>{if(!notes().length&&!atr.length)return say('请先导入工程或音频');stop();$('vid').disabled=true;$('sv').hidden=true;$('pg').hidden=false;$('pg').value=0;
+ try{await makeVideo(run)}catch(e){stop();say('合成未完成：'+e.message)}$('vid').disabled=false;if($('sv').hidden)$('pg').hidden=true};
 
 let sjis;
 function encSJIS(s){if(!sjis){sjis={};const d=new TextDecoder('shift_jis');for(let a=0x81;a<=0xfc;a++)for(let b=0x40;b<=0xfc;b++){const c=d.decode(new Uint8Array([a,b]));if(c.length===1&&c!=='\ufffd')sjis[c]??=[a,b]}}
