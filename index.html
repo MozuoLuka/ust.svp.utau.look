@@ -61,7 +61,7 @@ body.ed>:not(#ed,.back,script){display:none!important}
 <button id="sv" hidden>保存视频</button>
 <div id="msg" role="status">导入工程和 WAV/MP3 音频后点播放。</div>
 <div class="bar" id="tl" aria-label="音轨列表"></div>
-<div class="bar" id="tk"><select id="trk" aria-label="音轨"><option value="0">轨道 1</select><button id="ta">+ 音轨</button><label>音符颜色 <input type="color" id="tc" value="#4ea6ea"></label><label><input type="checkbox" id="tm"> 静音</label><button id="tp">移除本轨立绘</button></div>
+<div class="bar" id="tk"><select id="trk" aria-label="音轨"><option value="0">轨道 1</select><button id="ta">+ 音轨</button><label>音符颜色 <input type="color" id="tc" value="#4ea6ea"></label><label><input type="checkbox" id="tm"> 静音</label><label>歌声音量 <input type="range" id="tv" min="0" max="5" step="0.05" value="1"> <span id="tvt">100%</span></label><button id="tp">移除本轨立绘</button></div>
 <div class="bar"><button id="new">新建工程</button><button id="open">打开编辑器</button><select id="tool" aria-label="工具"><option value="sel">选择/滚动<option value="pen">音符笔<option value="era">橡皮<option value="pit">画音高<option value="pe">擦音高</select> 吸附 <select id="grid"><option value="480">1/4<option value="240">1/8<option value="120" selected>1/16<option value="60">1/32</select> 新音符歌词 <input id="dfl" value="ら" style="width:4em"> <button id="un">撤销</button></div>
 <div id="roll"><canvas id="cv"></canvas><div id="space"></div></div>
 <div class="bar">选中音符 歌词 <input id="ly" style="width:6em"> 音高 <input id="nn" type="number" style="width:5em"></div>
@@ -238,7 +238,7 @@ function basePitch(buf,at){const d=buf.getChannelData(0),sr=buf.sampleRate,s=Mat
 function sample(e){return bank.cache[e.path+e.off]??=(async()=>{const f=bank.z.file(e.path)||bank.z.file(Object.keys(bank.z.files).find(k=>k.toLowerCase()===e.path.toLowerCase())||'');
  if(!f)return null;const buf=await ac.decodeAudioData(await f.async('arraybuffer'));const q=bank.z.file(f.name.replace(/\.wav$/i,'_wav.frq')),d=q&&await q.async('uint8array'),hz=d&&d.length>20?new DataView(d.buffer,d.byteOffset).getFloat64(12,true):0;return{buf,base:hz>50&&hz<1500?69+12*Math.log2(hz/440):basePitch(buf,e.off+e.con+.03)}})().catch(()=>null)}
 async function prepare(){const out=[];let miss=0;const keep=$('pz').value;
- try{const spare=meta.slice(0,tracks.length).find(m=>m?.bank)?.bank;for(let i=0;i<tracks.length;i++){const t=M(i),use=t.bank||spare;if(!use||t.mute||!tracks[i].length)continue;bank=use;$('pz').value=t.phon;const r=await prepare1(tracks[i]);out.push(r.out);miss+=r.miss}}
+ try{const spare=meta.slice(0,tracks.length).find(m=>m?.bank)?.bank;for(let i=0;i<tracks.length;i++){const t=M(i),use=t.bank||spare;if(!use||t.mute||!tracks[i].length)continue;bank=use;$('pz').value=t.phon;const r=await prepare1(tracks[i]);r.out.track=i;out.push(r.out);miss+=r.miss}}
  finally{bank=M(cur).bank;$('pz').value=keep}return{out,miss}}
 async function prepare1(a){const out=[];let miss=0;const m=$('pz').value;if(m==='enja'){await loadDict();a=expand(a)}
  for(let i=0;i<a.length;i++){let n=a[i];const p=a[i-1],q=a[i+1],prev=p&&p.s+p.d>=n.s?p:null,next=q&&n.s+n.d>=q.s?q:null;
@@ -265,9 +265,9 @@ function psola(ctx,c,at,start,sec){const{n,e,s,prev}=c,sr=s.buf.sampleRate,d=s.b
   for(let j=-T;j<T;j++){const k=at0+j;if(k<0||k>=len)continue;const g=.5+.5*Math.cos(Math.PI*j/T);o[k]+=(d[p+j]||0)*g;w[k]+=g}
   const ms=(start-at-c.t+u/sr)*1000,hz=440*2**((n.p-69+cents(n,prev,ms)/100)/12);u+=voiced?sr/hz:T}
  for(let k=0;k<len;k++)o[k]/=Math.max(1,w[k]);return b}
-function render(ctx,groups,at,clip,dest){return groups.flatMap(g=>render1(ctx,g,at,clip,dest))}
+function render(ctx,groups,at,clip,dest){return groups.flatMap(g=>{const m=M(g.track),bus=ctx.createGain();bus.gain.value=m.vol??1;bus.connect(ctx.destination);if(dest)bus.connect(dest);if(ctx===ac)m.out=bus;return render1(ctx,g,at,clip,bus)})}
 function render1(ctx,list,at,clip=at,dest){return timing(list).filter(c=>at+c.end>clip+.02).map(c=>{const g=ctx.createGain(),src=ctx.createBufferSource();
- g.channelCountMode='explicit';g.channelCount=$('mono').checked?1:2;g.connect(ctx.destination);if(dest)g.connect(dest);
+ g.channelCountMode='explicit';g.channelCount=$('mono').checked?1:2;g.connect(dest);
  const start=Math.max(clip,at+c.start),end=Math.max(start+.02,at+c.end),sec=end-start,fi=Math.min(sec/2,Math.max(.005,c.ov)),fo=Math.min(sec-fi,c.fo);
  src.buffer=psola(ctx,c,at,start,sec);
  g.gain.setValueAtTime(0,start);g.gain.linearRampToValueAtTime(.8,start+fi);g.gain.setValueAtTime(.8,Math.max(start+fi,end-fo));g.gain.linearRampToValueAtTime(0,end);
@@ -413,7 +413,7 @@ onkeydown=e=>{if(!isEd()||/INPUT|SELECT/.test(e.target.tagName))return;const c=e
  e.preventDefault()};
 view();
 function go(i){cur=Math.max(0,Math.min(i,tracks.length-1));stop();listTracks();const m=M(cur);bank=m.bank;por=m.por||new Image();porA=m.porA;sel=null;picked=new Set();
- $('trk').replaceChildren(...tracks.map((t,j)=>new Option(`轨道 ${j+1}${M(j).bank?.name?' · '+M(j).bank.name:''}（${t.length}）`,j)));$('trk').value=cur;$('tc').value=m.color;$('tm').checked=m.mute;$('pz').value=m.phon;
+ $('trk').replaceChildren(...tracks.map((t,j)=>new Option(`轨道 ${j+1}${M(j).bank?.name?' · '+M(j).bank.name:''}（${t.length}）`,j)));$('trk').value=cur;$('tc').value=m.color;$('tm').checked=m.mute;$('tv').value=m.vol??1;$('tvt').textContent=Math.round((m.vol??1)*100)+'%';$('pz').value=m.phon;
  const c=Object.keys(bank?.colors||{});$('col').replaceChildren(...(c.length?c:['']).map(v=>new Option(v||'默认',v)));$('sn').textContent=bank?.name||'本轨未载入歌姬';$('av').hidden=true;$('inst').hidden=true;layout();showOto()}
 $('ta').onclick=()=>{tracks.push([]);go(tracks.length-1);say('已添加音轨，可单独载入歌姬')};
 function delTrack(i){stop();if(tracks.length<2){tracks=[[]];meta=[]}else{tracks.splice(i,1);meta.splice(i,1)}undo=[];redo=[];go(i<cur?cur-1:cur);say('已删除音轨')}
@@ -421,6 +421,7 @@ function listTracks(){$('tl').replaceChildren(...tracks.map((t,i)=>{const d=docu
  a.textContent=`轨道 ${i+1}（${t.length}）`;a.style.borderLeft=`8px solid ${M(i).color}`;a.setAttribute('aria-pressed',i===cur);a.style.fontWeight=i===cur?'bold':'normal';a.onclick=()=>go(i);
  x.textContent='删除';let sure=false;x.onclick=()=>{if(sure)return delTrack(i);sure=true;x.textContent='确认删除';setTimeout(()=>{sure=false;x.textContent='删除'},3000)};d.append(a,x);return d}))}
 $('tc').oninput=e=>{M(cur).color=e.target.value;listTracks();draw()};
+$('tv').oninput=e=>{const m=M(cur);m.vol=+e.target.value;if(m.out)m.out.gain.value=m.vol;$('tvt').textContent=Math.round(m.vol*100)+'%'};
 $('tm').onchange=e=>{stop();M(cur).mute=e.target.checked};
 $('tp').onclick=()=>setPortrait(null);
 $('pz').onchange=e=>{stop();M(cur).phon=e.target.value;say('本轨音素器已切换');if(e.target.value==='enja'){say('正在读取英语词典…');loadDict().then(()=>{say('EN to JA 已就绪，歌词写英文单词');draw()},()=>say('词典载入失败，请检查网络'))}};
