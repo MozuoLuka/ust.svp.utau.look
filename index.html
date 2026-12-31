@@ -51,7 +51,7 @@ body.ed>:not(#ed,.back,script){display:none!important}
 <label>BPM <input id="bpm" type="number" value="120" style="width:5em"></label>
 缩放 <input id="zoom" type="range" min="3" max="40" value="12"></div>
 <div class="bar">工程编码 <select id="enc"><option value="auto">自动<option value="shift_jis">Shift-JIS<option value="gbk">GBK<option value="utf-8">UTF-8</select></div>
-<div class="bar"><label class="b">载入歌姬文件夹<input type="file" id="dir" webkitdirectory multiple></label> <label class="b">载入歌姬 (zip)<input type="file" id="bank" accept=".zip,application/zip,application/x-zip-compressed"></label> 音素器 <select id="pz"><option value="auto">自动<option value="cv">日语 CV<option value="vcv">日语 VCV<option value="cvvc">日语 CVVC<option value="zh">中文 CVVC<option value="enja">EN to JA（英文→日语音源）</select> 声色 <select id="col"><option value="">默认</select></div>
+<div class="bar"><label class="b">载入歌姬文件夹<input type="file" id="dir" webkitdirectory multiple></label> <label class="b">载入歌姬 (zip)<input type="file" id="bank" accept=".zip,application/zip,application/x-zip-compressed"></label> 音素器 <select id="pz"><option value="auto">自动<option value="cv">日语 CV<option value="vcv">日语 VCV<option value="cvvc">日语 CVVC<option value="zh">中文 CVVC<option value="enja">EN to JA（英文→日语音源）<option value="zhja">ZH to JA（中文→日语音源）<option value="koja">KO to JA（韩文→日语音源）</select> 声色 <select id="col"><option value="">默认</select></div>
 <div id="inst" class="bar" hidden>文件名编码 <select id="fe"><option value="shift_jis">Shift-JIS<option value="gbk">GBK<option value="utf-8">UTF-8<option value="euc-kr">EUC-KR<option value="big5">Big5</select> 文本编码 <select id="te"><option value="auto">自动<option value="shift_jis">Shift-JIS<option value="gbk">GBK<option value="utf-8">UTF-8<option value="euc-kr">EUC-KR<option value="big5">Big5</select><div id="pv" style="width:100%;white-space:pre-line;overflow-wrap:anywhere"></div><button id="ok">确认载入</button></div>
 <div class="bar"><img id="av" alt="歌姬头像" width="48" height="48" hidden><strong id="sn"></strong></div>
 <div id="al"></div>
@@ -142,7 +142,7 @@ function draw(){const r=$('roll'),c=$('cv'),g=c.getContext('2d'),w=isEd()?r.clie
    g.strokeStyle='#ffd400';g.lineWidth=2.2;g.beginPath();for(let ms=prev&&prev.s+prev.d>=n.s?Math.min(0,n.pts?.[0][0]??-40):0;ms<=n.d*k;ms+=8)g.lineTo(x(n.s+ms/k),y+H/2-cents(n,prev,ms)/100*H);g.stroke()}prev=n}
  for(let p=0;p<128;p++){const y=Y(p),bk=[1,3,6,8,10].includes(p%12);g.fillStyle=bk?'#3a3a42':'#fafafa';g.fillRect(0,y,36,H);g.fillStyle='#b4b4bc';g.fillRect(0,y+H-1,36,1);if(p%12===0){g.fillStyle='#222';g.fillText('C'+(p/12-1),17,y+12)}}
  g.fillStyle=css('--panel');g.fillRect(36,0,w,16);g.fillStyle=css('--fg');for(let t=Math.floor(sx/PPT()/1920)*1920;x(t)<w;t+=1920)if(x(t)>=36)g.fillText(t/1920+1,x(t)+4,12);
- if(isEd()){g.fillStyle=css('--panel');g.fillRect(36,h-36,w,36);g.fillStyle=css('--line');g.fillRect(36,h-36,w,1);for(const n of notes()){const a=x(n.s);if(a<36||a>w)continue;g.fillStyle=css('--note');g.fillRect(a,h-32,1,26);g.fillStyle=css('--fg');g.fillText(M(cur).phon==='enja'&&moras(n.l)?.map(x=>x[0]).join(' ')||n.l,a+4,h-14)}}
+ if(isEd()){g.fillStyle=css('--panel');g.fillRect(36,h-36,w,36);g.fillStyle=css('--line');g.fillRect(36,h-36,w,1);for(const n of notes()){const a=x(n.s);if(a<36||a>w)continue;g.fillStyle=css('--note');g.fillRect(a,h-32,1,26);g.fillStyle=css('--fg');g.fillText(M(cur).phon.endsWith('ja')&&moras(n.l)?.map(x=>x[0]).join(' ')||n.l,a+4,h-14)}}
  if(box){g.strokeStyle=css('--fg');g.lineWidth=1;g.strokeRect(x(box[0]),Y(box[2]),(box[1]-box[0])*PPT(),(box[2]-box[3]+1)*H)}
  if(!isEd()&&t0===null)for(const[id,col]of[['ra','#2fbf71'],['rb','#e5484d']]){g.fillStyle=col;g.fillRect(x(+$(id).value/spt()),0,2,h)}
  if(t0!==null||clock!==null){g.fillStyle=css('--hot');g.fillRect(x((clock??Math.max(0,ac.currentTime-t0))/spt()),0,2,h)}}
@@ -215,11 +215,31 @@ const py=l=>/[\u4e00-\u9fff]/.test(l)&&window.pinyinPro?pinyinPro.pinyin(l,{tone
 function alias(n,list){const[a,b]=bank.pm[n.p]||['',''];for(const c of list)if(c){const e=bank.map[a+c+b]||bank.map[c];if(e)return e}}
 let dict=null;
 const loadDict=async()=>dict??=(await import('https://cdn.jsdelivr.net/npm/cmu-pronouncing-dictionary@3.0.0/index.js')).dictionary;
-const ROW={K:'か き く け こ',G:'が ぎ ぐ げ ご',S:'さ すぃ す せ そ',Z:'ざ ずぃ ず ぜ ぞ',SH:'しゃ し しゅ しぇ しょ',ZH:'じゃ じ じゅ じぇ じょ',JH:'じゃ じ じゅ じぇ じょ',CH:'ちゃ ち ちゅ ちぇ ちょ',T:'た てぃ とぅ て と',D:'だ でぃ どぅ で ど',N:'な に ぬ ね の',NG:'が ぎ ぐ げ ご',HH:'は ひ ふ へ ほ',F:'ふぁ ふぃ ふ ふぇ ふぉ',V:'ば び ぶ べ ぼ',B:'ば び ぶ べ ぼ',P:'ぱ ぴ ぷ ぺ ぽ',M:'ま み む め も',R:'ら り る れ ろ',L:'ら り る れ ろ',Y:'や い ゆ いぇ よ',W:'わ うぃ う うぇ うぉ',TH:'さ すぃ す せ そ',DH:'ざ じ ず ぜ ぞ','':'あ い う え お'};
+const ROW={K:'か き く け こ',G:'が ぎ ぐ げ ご',S:'さ すぃ す せ そ',Z:'ざ ずぃ ず ぜ ぞ',SH:'しゃ し しゅ しぇ しょ',ZH:'じゃ じ じゅ じぇ じょ',JH:'じゃ じ じゅ じぇ じょ',CH:'ちゃ ち ちゅ ちぇ ちょ',T:'た てぃ とぅ て と',D:'だ でぃ どぅ で ど',N:'な に ぬ ね の',NG:'が ぎ ぐ げ ご',HH:'は ひ ふ へ ほ',F:'ふぁ ふぃ ふ ふぇ ふぉ',V:'ば び ぶ べ ぼ',B:'ば び ぶ べ ぼ',P:'ぱ ぴ ぷ ぺ ぽ',M:'ま み む め も',R:'ら り る れ ろ',L:'ら り る れ ろ',Y:'や い ゆ いぇ よ',W:'わ うぃ う うぇ うぉ',TH:'さ すぃ す せ そ',DH:'ざ じ ず ぜ ぞ',TS:'つぁ つぃ つ つぇ つぉ','':'あ い う え お'};
 const VOW={AA:[0],AE:[0],AH:[0],AO:[4],AW:[0,2],AY:[0,1],EH:[3],ER:[0],EY:[3,1],IH:[1],IY:[1],OW:[4,2],OY:[4,1],UH:[2],UW:[2]};
-const FALL={'すぃ':'し','ずぃ':'じ','てぃ':'ち','とぅ':'つ','でぃ':'じ','どぅ':'ず','ふぁ':'は','ふぃ':'ひ','ふぇ':'へ','ふぉ':'ほ','しぇ':'せ','じぇ':'ぜ','ちぇ':'て','いぇ':'え','うぃ':'い','うぇ':'え','うぉ':'お'};
+const FALL={'すぃ':'し','ずぃ':'じ','てぃ':'ち','とぅ':'つ','でぃ':'じ','どぅ':'ず','ふぁ':'は','ふぃ':'ひ','ふぇ':'へ','ふぉ':'ほ','しぇ':'せ','じぇ':'ぜ','ちぇ':'て','いぇ':'え','うぃ':'い','うぇ':'え','うぉ':'お','つぁ':'さ','つぃ':'ち','つぇ':'せ','つぉ':'そ'};
 // 返回 [[假名, 类型]]，类型 0=短辅音 1=主元音 2=双元音尾
-function moras(word){const p=dict?.[word.toLowerCase().replace(/[^a-z']/g,'')];if(!p||!/^[a-z']+[.,!?]*$/i.test(word))return null;
+const VI={a:0,i:1,u:2,e:3,o:4},PY={b:'B',p:'P',m:'M',f:'F',d:'D',t:'T',n:'N',l:'L',g:'G',k:'K',h:'HH',j:'JH',q:'CH',x:'SH',zh:'JH',ch:'CH',sh:'SH',r:'R',z:'Z',c:'TS',s:'S'};
+const FIN={a:'a',o:'o',e:'a',er:'a ru',ai:'a i',ei:'e i',ao:'a o',ou:'o u',an:'a n',en:'e n',ang:'a n',eng:'e n',ong:'o n',i:'i',ia:'ya',ie:'ye',iao:'ya o',iu:'yo u',ian:'ye n',in:'i n',iang:'ya n',ing:'i n',iong:'yo n',u:'u',ua:'wa',uo:'wo',uai:'wa i',ui:'we i',uan:'wa n',un:'u n',uang:'wa n',ueng:'we n',v:'yu',ve:'ye',van:'ye n',vn:'yu n'};
+// 一个音节：辅音行 c，韵母写法 f（如 'ya n'）
+function syl(c,f){const row=k=>ROW[k].split(' '),[head,...tail]=f.split(' '),glide=head.length>1?head[0]:'',v=VI[head.at(-1)],out=[];
+ if(glide==='y')out.push([!c?row('Y')[v]:['JH','CH','SH'].includes(c)?row(c)[v]:row(c)[1]+['ゃ','ぃ','ゅ','ぇ','ょ'][v],1]);
+ else if(glide==='w'){if(c)out.push([row(c)[2],0]);out.push([row('W')[v],1])}
+ else out.push([row(c)[v],1]);
+ for(const t of tail)out.push([t==='n'?'ん':t==='ru'?'る':row('')[VI[t]],2]);return out}
+function zhKana(word){const list=py(word).toLowerCase().replace(/[1-5.,!?，。！？]/g,'').replace(/ü/g,'v').trim().split(/\s+/),out=[];
+ for(const p of list){let[,c='',f]=p.match(/^(zh|ch|sh|[bpmfdtnlgkhjqxrzcsyw])?([aeiouv]+n?g?|er)$/)||[];if(!f)return null;
+  if(c==='y'){f=f[0]==='u'?'v'+f.slice(1):f[0]==='i'?f:f==='ou'?'iu':'i'+f;c=''}
+  else if(c==='w'){f=f==='u'?f:f==='ei'?'ui':f==='en'?'un':'u'+f;c=''}
+  else if('jqx'.includes(c)&&c&&f[0]==='u'&&f!=='ui')f='v'+f.slice(1);
+  if(f==='i'&&['z','c','s'].includes(c))f='u';if(!FIN[f])return null;out.push(...syl(c?PY[c]:'',FIN[f]))}
+ return out}
+function koKana(word){const out=[],chars=[...word.replace(/[\s.,!?~]/g,'')];if(!chars.length)return null;
+ const INI=['K','K','N','T','T','R','M','P','P','S','S','','CH','CH','CH','K','T','P','HH'],SOFT={0:'G',3:'D',7:'B',12:'JH'},MED=['a','e','ya','ye','o','e','yo','ye','o','wa','we','we','yo','u','wo','we','wi','yu','u','u i','i'],END={1:'く',2:'く',3:'く',4:'ん',5:'ん',6:'ん',8:'る',9:'く',10:'む',11:'る',12:'る',13:'る',14:'る',15:'る',16:'む',17:'ぷ',18:'ぷ',21:'ん',24:'く',26:'ぷ'};
+ for(const[i,ch]of chars.entries()){const x=ch.charCodeAt(0)-0xAC00;if(x<0||x>11171)return null;const a=Math.floor(x/588),med=MED[Math.floor(x%588/28)];let c=(i&&SOFT[a])||INI[a];
+  if(c==='S'&&(med==='i'||med[0]==='y'))c='SH';out.push(...syl(c,med));if(END[x%28])out.push([END[x%28],0])}
+ return out}
+function moras(word){const mode=$('pz').value;if(mode==='zhja')return zhKana(word);if(mode==='koja')return koKana(word);if(mode!=='enja')return null;const p=dict?.[word.toLowerCase().replace(/[^a-z']/g,'')];if(!p||!/^[a-z']+[.,!?]*$/i.test(word))return null;
  const P=p.split(' ').map(x=>x.replace(/\d/,'')),out=[],row=c=>ROW[c].split(' ');
  for(let i=0;i<P.length;i++){let c=P[i],v=VOW[c],pal='';
   if(v)c='';else if(VOW[P[i+1]])v=VOW[P[++i]];else if(P[i+1]==='Y'&&VOW[P[i+2]]&&'K G N HH M R L B P V'.split(' ').includes(c)){v=VOW[P[i+=2]];pal=1}
@@ -229,7 +249,7 @@ function moras(word){const p=dict?.[word.toLowerCase().replace(/[^a-z']/g,'')];i
 function expand(a){return a.flatMap((n,i)=>{const m=moras(n.l);if(!m)return[n];const shorts=m.filter(x=>!x[1]).length,sh=Math.min(.11/spt(),n.d/(m.length+1)),W=m.reduce((t,x)=>t+(x[1]===1?1:x[1]===2?.4:0),0),rest=n.d-sh*shorts;let s=n.s;
  return m.map(([l,t])=>{const d=t?rest*(t===1?1:.4)/W:W?sh:n.d/m.length,o={s,d,p:n.p,l,src:n,srcPrev:a[i-1]};s+=d;return o})})}
 function find(n,prev){const m=$('pz').value,l=m==='zh'?py(n.l):n.l,pv=prev&&vow(prev.l);
- return alias(n,m==='cv'?[l,`- ${l}`]:m==='vcv'||m==='auto'||m==='enja'?[pv&&`${pv} ${l}`,`- ${l}`,l]:[!prev&&`- ${l}`,l,`- ${l}`])}
+ return alias(n,m==='cv'?[l,`- ${l}`]:m==='vcv'||m==='auto'||m.endsWith('ja')?[pv&&`${pv} ${l}`,`- ${l}`,l]:[!prev&&`- ${l}`,l,`- ${l}`])}
 function vc(n,next){if($('pz').value==='cvvc'){const v=vow(n.l),c=Object.keys(C).find(k=>C[k].includes(next.l[0]));return v&&c&&alias(n,[`${v} ${c}`])}
  const re=/^(zh|ch|sh|[bpmfdtnlgkhjqxrzcsyw])/,f=py(n.l).replace(re,''),c=py(next.l).match(re)?.[0];return f&&c&&alias(n,[`${f} ${c}`])}
 function basePitch(buf,at){const d=buf.getChannelData(0),sr=buf.sampleRate,s=Math.min(Math.floor(at*sr),Math.max(0,d.length-4096)),L=[];let max=0;
@@ -240,9 +260,9 @@ function sample(e){return bank.cache[e.path+e.off]??=(async()=>{const f=bank.z.f
 async function prepare(){const out=[];let miss=0;const keep=$('pz').value;
  try{const spare=meta.slice(0,tracks.length).find(m=>m?.bank)?.bank;for(let i=0;i<tracks.length;i++){const t=M(i),use=t.bank||spare;if(!use||t.mute||!tracks[i].length)continue;bank=use;$('pz').value=t.phon;const r=await prepare1(tracks[i]);r.out.track=i;out.push(r.out);miss+=r.miss}}
  finally{bank=M(cur).bank;$('pz').value=keep}return{out,miss}}
-async function prepare1(a){const out=[];let miss=0;const m=$('pz').value;if(m==='enja'){await loadDict();a=expand(a)}
+async function prepare1(a){const out=[];let miss=0;const m=$('pz').value;if(m.endsWith('ja')){if(m==='enja')await loadDict();a=expand(a)}
  for(let i=0;i<a.length;i++){let n=a[i];const p=a[i-1],q=a[i+1],prev=p&&p.s+p.d>=n.s?p:null,next=q&&n.s+n.d>=q.s?q:null;
-  const e=find(n,prev)||(m==='enja'&&FALL[n.l]&&find({...n,l:FALL[n.l]},prev)),s=e&&await sample(e);if(!s){miss++;continue}
+  const e=find(n,prev)||(m.endsWith('ja')&&FALL[n.l]&&find({...n,l:FALL[n.l]},prev)),s=e&&await sample(e);if(!s){miss++;continue}
   const t=next&&(m==='cvvc'||m==='zh')&&vc(n,next),ts=t&&await sample(t);
   if(ts){const len=Math.min(n.d/2,.12/spt());n={...n,d:n.d-len};out.push({n:{...n,s:n.s+n.d,d:len,pts:null,vib:null},e:t,s:ts})}
   out.push({n,e,s,prev})}
